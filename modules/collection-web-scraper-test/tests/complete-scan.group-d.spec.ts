@@ -30,17 +30,10 @@ import { ArticleLinkProps, ArticleProps, AuthenticateFnProps, ScanFnProps } from
   });
 });
 
-async function authenticate({ page }: AuthenticateFnProps) {
-  await page.getByTestId('login-button').click();
-  await page.getByRole('textbox', { name: 'Email address' }).fill(process.env['STUFF_LOGIN_USERNAME']);
-  await page.getByRole('textbox', { name: 'Password' }).fill(process.env['STUFF_LOGIN_PASSWORD']);
-  await page.getByRole('button', { name: 'Log in' }).click();
-  await page.getByRole('button', { name: 'Toggle navigation menu' }).waitFor();
-}
+// The Post, The Press & Waikato Times are scraped anonymously, so there is deliberately no login flow
+async function authenticate({}: AuthenticateFnProps) {}
 
 async function getLinks({ page, url }: ScanFnProps, section: string): Promise<Array<ArticleLinkProps>> {
-  await page.reload();
-
   // Navigate to the section page
   await page.getByRole('button', { name: 'Toggle navigation menu' }).waitFor();
   await page.getByRole('button', { name: 'Toggle navigation menu' }).click();
@@ -72,7 +65,9 @@ async function scanArticle({ page, url }: ScanFnProps): Promise<ArticleProps> {
   await page.goto(url, { timeout: 60000 });
   await page.locator('section.page-content').waitFor();
 
-  // Article Text
+  // Article Text. Deliberately unfiltered: anonymously, a paywalled article still holds every paragraph in the DOM
+  // and hides the premium ones with display:none, and this reads them anyway, because for now the scrape stores
+  // whatever text is in the DOM. See "Text hidden in the DOM" in CLAUDE.md before switching to :visible.
   const textContents: Array<string> = ([] as Array<string>).concat(
     await page.locator('div.text-block > p').allTextContents(),
     await page.locator('div.text-block > div.paywall > p').allTextContents()
@@ -83,8 +78,4 @@ async function scanArticle({ page, url }: ScanFnProps): Promise<ArticleProps> {
   };
 }
 
-async function logout({ page }: AuthenticateFnProps) {
-  await page.getByTestId('dropdown-button').click();
-  await page.getByRole('link', { name: 'Sign Out' }).click();
-  await page.getByRole('button', { name: 'Toggle navigation menu' }).waitFor();
-}
+async function logout({}: AuthenticateFnProps) {}
