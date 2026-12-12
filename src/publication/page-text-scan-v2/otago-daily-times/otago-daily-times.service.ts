@@ -13,8 +13,8 @@ const BODY_SETTLE_TIMEOUT_MS = 20000;
 
 // The paywall's subscription offer is Piano's modal. Match on that and not on any iframe[id^="offer-"]:
 // Piano also runs promotional offers (a Black Friday ribbon in #piano-bottom-ribbon, say) on EVERY page,
-// signed in or out. They render as offer- iframes too, but carry no sign in link and say nothing about
-// whether the session is entitled, so a bare offer- match is both ambiguous and wrong.
+// signed in or out. They render as offer- iframes too, but say nothing about whether the article is
+// paywalled, so a bare offer- match is both ambiguous and wrong.
 const PAYWALL_OFFER_SELECTOR = '.tp-modal iframe[id^="offer-"]';
 
 @Injectable()
@@ -26,50 +26,8 @@ export class OtagoDailyTimesService implements ScannerProps {
     this.logger.setContext(OtagoDailyTimesService.name);
   }
 
-  async authenticate({ page }: AuthenticateFnProps) {
-    // The header is client rendered, so wait for the auth control before reading its state. The same
-    // div.sign-in-button wrapper is used signed in or out — only the button label changes.
-    await page.locator('div.sign-in-button button').first().waitFor();
-
-    if ((await page.getByRole('button', { name: /sign out/i }).count()) > 0) {
-      this.logger.log('Already signed in to Otago Daily Times.');
-      return;
-    }
-
-    // This workflow opens a news_item link directly, so on a premium article Piano pops a subscription
-    // offer dialog instead of leaving the header as the way in. It is injected asynchronously, so give
-    // it a chance to show up before falling back to the header control.
-    const offerDialog = page.locator(PAYWALL_OFFER_SELECTOR);
-    await offerDialog.waitFor({ timeout: 15000 }).catch(() => {});
-
-    if ((await offerDialog.count()) > 0) {
-      // "Already a subscriber? Sign in" inside the offer dialog swaps it for the login form
-      this.logger.log('Signing in to Otago Daily Times via the subscription dialog.');
-      await page.frameLocator(PAYWALL_OFFER_SELECTOR).locator('a.sign-in-bold').click();
-    } else {
-      this.logger.log('Signing in to Otago Daily Times via the header.');
-      await page.locator('div.sign-in-button button').first().click();
-    }
-
-    // Either way the Piano ID login form lands in its own iframe, id-prefixed piano-id. Match on that
-    // rather than on .tp-modal iframe, which also matches the offer dialog, or on the src, which
-    // contains the id host on both iframes. Note the password input carries no name attribute, so it
-    // has to be matched on type.
-    const piano = page.frameLocator('iframe[id^="piano-id"]');
-    await piano.locator('input[name="email"]').fill(this.configService.get('ODT_LOGIN_USERNAME'));
-    await piano.locator('input[type="password"]').fill(this.configService.get('ODT_LOGIN_PASSWORD'));
-    await piano
-      .locator('button.btn', { hasText: /sign in/i })
-      .first()
-      .click();
-
-    // The header swaps SIGN IN for SIGN OUT once authenticated. div.sign-in-button stays in the DOM
-    // either way, so its presence is not a usable signal.
-    await page
-      .getByRole('button', { name: /sign out/i })
-      .first()
-      .waitFor();
-  }
+  // Otago Daily Times is scraped anonymously, so there is deliberately no login flow
+  async authenticate({}: AuthenticateFnProps) {}
 
   async scanHome({}: ScanFnProps): Promise<Array<ArticleLinkProps>> {
     return [];
@@ -81,18 +39,19 @@ export class OtagoDailyTimesService implements ScannerProps {
     // Free articles render the body as div#article-body, paywalled ones as div#article_body_paywall.
     // Both carry the article-body class, so match on that rather than on either id.
     //
-    // ODT serves the container EMPTY and Piano fills it client-side only once entitlement is confirmed,
-    // so neither the element's presence nor a first non-empty read proves the body is complete.
+    // A free article renders its whole body at once. A premium one is served with the container EMPTY, because
+    // Piano only fills it for an entitled session, so neither the element's presence nor a first non-empty
+    // read proves the body is complete.
     const text = await this.readSettledArticleText({ page });
 
-    // A subscription offer still on screen means this session was never entitled, so whatever rendered
-    // is a teaser — refuse it rather than persist a truncated body over a News Item.
+    // A subscription offer on screen means this is a premium article and, with no login, whatever rendered is
+    // a teaser at best — refuse it rather than persist a truncated body over a News Item.
     if ((await page.locator(PAYWALL_OFFER_SELECTOR).count()) > 0) {
-      throw new Error(`Subscription offer still showing — session is not entitled: ${url}`);
+      throw new Error(`Subscription offer still showing — article is paywalled: ${url}`);
     }
 
     if (text.length === 0) {
-      throw new Error(`Article body never filled — not entitled or paywall-locked: ${url}`);
+      throw new Error(`Article body never filled — paywall-locked: ${url}`);
     }
 
     return { text };
@@ -122,20 +81,5 @@ export class OtagoDailyTimesService implements ScannerProps {
     return text;
   }
 
-  async logout({ page }: AuthenticateFnProps) {
-    // Best effort: Piano tracks concurrent sessions per subscriber account, so release this one if we
-    // can, but never fail the run over it.
-    try {
-      await page
-        .getByRole('button', { name: /sign out/i })
-        .first()
-        .click();
-      await page
-        .getByRole('button', { name: /sign in/i })
-        .first()
-        .waitFor();
-    } catch (e) {
-      this.logger.warn(`Failed to sign out of Otago Daily Times. Exception: ${e.message}`);
-    }
-  }
+  async logout({}: AuthenticateFnProps) {}
 }

@@ -1,4 +1,4 @@
-import { createMockPage, label, MockLocatorSpec, MockPage, role } from 'src/testing/mock-playwright';
+import { createMockPage, MockLocatorSpec, MockPage, role } from 'src/testing/mock-playwright';
 import { createServiceModule, TEST_URL } from 'src/testing/scraper-testing';
 import { GroupAService } from './group-a.service';
 
@@ -15,31 +15,19 @@ describe('GroupAService', () => {
   let page: MockPage;
 
   beforeEach(async () => {
-    ({ service } = await createServiceModule(GroupAService, {
-      config: { STUFF_LOGIN_USERNAME: 'reader@example.co.nz', STUFF_LOGIN_PASSWORD: 'secret' }
-    }));
+    ({ service } = await createServiceModule(GroupAService));
     page = createMockPage();
   });
 
-  describe('authenticate', () => {
-    it('signs in with the Stuff credentials, then reloads once the masthead menu shows', async () => {
-      await service.authenticate({ page });
+  it('is scraped anonymously, so authenticate and logout do nothing', async () => {
+    await expect(service.authenticate({ page })).resolves.toBeUndefined();
+    await expect(service.logout({ page })).resolves.toBeUndefined();
 
-      expect(page.locatorFor(label('Email address')).fill).toHaveBeenCalledWith('reader@example.co.nz');
-      expect(page.locatorFor(label('Password')).fill).toHaveBeenCalledWith('secret');
-      // "Log In" opens the dialog, then it or its "Log in" twin submits it
-      expect(page.locatorFor(role('button', 'Log In')).or).toHaveBeenCalledWith(page.locatorFor(role('button', 'Log in')));
-      expect(page.locatorFor(role('button', 'Log In')).click).toHaveBeenCalledTimes(2);
-      expect(page.locatorFor('#mastheads_menu').waitFor).toHaveBeenCalled();
-      expect(page.reload).toHaveBeenCalled();
-    });
-
-    it('does not reload when the sign in never completes', async () => {
-      page = createMockPage({ '#mastheads_menu': { rejects: { waitFor: new Error('Timeout 60000ms exceeded') } } });
-
-      await expect(service.authenticate({ page })).rejects.toThrow('Timeout 60000ms exceeded');
-      expect(page.reload).not.toHaveBeenCalled();
-    });
+    // No login dialog, account menu or reload is touched
+    expect(page.getByRole).not.toHaveBeenCalled();
+    expect(page.getByLabel).not.toHaveBeenCalled();
+    expect(page.locator).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
   });
 
   describe('getLinks', () => {
@@ -95,22 +83,24 @@ describe('GroupAService', () => {
       expect(page.locatorFor('section.page-content').waitFor).toHaveBeenCalled();
     });
 
+    // DECISION (see "Text hidden in the DOM" in CLAUDE.md): with no login, a paywalled article still holds every
+    // paragraph in the DOM and hides the premium ones with display:none. For now the scrape stores whatever text
+    // is in the DOM, hidden or not. If only what a reader sees is confirmed as the requirement, switch the
+    // selectors to `:visible` and invert this test.
+    it('reads the unfiltered paragraphs, so text a paywall hides in the DOM is stored too', async () => {
+      page = createMockPage({ 'div.text-block > p': { allTextContents: ['Teaser. ', 'Hidden premium paragraph.'] } });
+
+      await expect(service.scanArticle({ page, url: `${TEST_URL}/politics/one` })).resolves.toEqual({
+        text: 'Teaser. Hidden premium paragraph.'
+      });
+      expect(page.locator).not.toHaveBeenCalledWith('div.text-block > p:visible');
+      expect(page.locator).not.toHaveBeenCalledWith('div.text-block > div.paywall > p:visible');
+    });
+
     it('propagates an article page that never renders', async () => {
       page = createMockPage({ 'section.page-content': { rejects: { waitFor: new Error('Timeout 60000ms exceeded') } } });
 
       await expect(service.scanArticle({ page, url: `${TEST_URL}/politics/one` })).rejects.toThrow('Timeout 60000ms exceeded');
-    });
-  });
-
-  describe('logout', () => {
-    it('signs out through the account menu', async () => {
-      await service.logout({ page });
-
-      expect(page.reload).toHaveBeenCalled();
-      expect(page.getByRole).toHaveBeenCalledWith('button', { name: 'M', exact: true });
-      expect(page.locatorFor(role('button', 'M')).click).toHaveBeenCalled();
-      expect(page.locatorFor(role('button', 'Log Out')).click).toHaveBeenCalled();
-      expect(page.locatorFor('#mastheads_menu').waitFor).toHaveBeenCalled();
     });
   });
 });

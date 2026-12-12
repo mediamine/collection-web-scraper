@@ -1,4 +1,4 @@
-import { createMockPage, MockLocatorSpec, MockPage, role, testId } from 'src/testing/mock-playwright';
+import { createMockPage, MockLocatorSpec, MockPage, role } from 'src/testing/mock-playwright';
 import { createServiceModule, TEST_URL } from 'src/testing/scraper-testing';
 import { GroupDService } from './group-d.service';
 
@@ -13,38 +13,23 @@ const card = (href: string, title: string, description: string): MockLocatorSpec
 });
 
 describe('GroupDService', () => {
-  const originalEnv = process.env;
   let service: GroupDService;
   let page: MockPage;
 
   beforeEach(async () => {
-    process.env = { ...originalEnv, STUFF_LOGIN_USERNAME: 'reader@example.co.nz', STUFF_LOGIN_PASSWORD: 'secret' };
     ({ service } = await createServiceModule(GroupDService));
     page = createMockPage();
   });
 
-  afterEach(() => {
-    process.env = originalEnv;
-  });
+  it('is scraped anonymously, so authenticate and logout do nothing', async () => {
+    await expect(service.authenticate({ page })).resolves.toBeUndefined();
+    await expect(service.logout({ page })).resolves.toBeUndefined();
 
-  describe('authenticate', () => {
-    it('signs in with the Stuff credentials from the environment, then reloads', async () => {
-      await service.authenticate({ page });
-
-      expect(page.locatorFor(testId('login-button')).click).toHaveBeenCalled();
-      expect(page.locatorFor(role('textbox', 'Email address')).fill).toHaveBeenCalledWith('reader@example.co.nz');
-      expect(page.locatorFor(role('textbox', 'Password')).fill).toHaveBeenCalledWith('secret');
-      expect(page.locatorFor(role('button', 'Log in')).click).toHaveBeenCalled();
-      expect(page.locatorFor(NAV_TOGGLE).waitFor).toHaveBeenCalled();
-      expect(page.reload).toHaveBeenCalled();
-    });
-
-    it('does not reload when the sign in never completes', async () => {
-      page = createMockPage({ [NAV_TOGGLE]: { rejects: { waitFor: new Error('Timeout 60000ms exceeded') } } });
-
-      await expect(service.authenticate({ page })).rejects.toThrow('Timeout 60000ms exceeded');
-      expect(page.reload).not.toHaveBeenCalled();
-    });
+    // No login form, account dropdown or reload is touched
+    expect(page.getByRole).not.toHaveBeenCalled();
+    expect(page.getByTestId).not.toHaveBeenCalled();
+    expect(page.locator).not.toHaveBeenCalled();
+    expect(page.reload).not.toHaveBeenCalled();
   });
 
   describe('getLinks', () => {
@@ -84,16 +69,19 @@ describe('GroupDService', () => {
       expect(page.goto).toHaveBeenCalledWith(`${TEST_URL}/politics/one`, { timeout: 60000 });
       expect(page.locatorFor('section.page-content').waitFor).toHaveBeenCalled();
     });
-  });
 
-  describe('logout', () => {
-    it('signs out through the account dropdown', async () => {
-      await service.logout({ page });
+    // DECISION (see "Text hidden in the DOM" in CLAUDE.md): with no login, a paywalled article still holds every
+    // paragraph in the DOM and hides the premium ones with display:none. For now the scrape stores whatever text
+    // is in the DOM, hidden or not. If only what a reader sees is confirmed as the requirement, switch the
+    // selectors to `:visible` and invert this test.
+    it('reads the unfiltered paragraphs, so text a paywall hides in the DOM is stored too', async () => {
+      page = createMockPage({ 'div.text-block > p': { allTextContents: ['Teaser. ', 'Hidden premium paragraph.'] } });
 
-      expect(page.reload).toHaveBeenCalled();
-      expect(page.locatorFor(testId('dropdown-button')).click).toHaveBeenCalled();
-      expect(page.locatorFor(role('link', 'Sign Out')).click).toHaveBeenCalled();
-      expect(page.locatorFor(NAV_TOGGLE).waitFor).toHaveBeenCalled();
+      await expect(service.scanArticle({ page, url: `${TEST_URL}/politics/one` })).resolves.toEqual({
+        text: 'Teaser. Hidden premium paragraph.'
+      });
+      expect(page.locator).not.toHaveBeenCalledWith('div.text-block > p:visible');
+      expect(page.locator).not.toHaveBeenCalledWith('div.text-block > div.paywall > p:visible');
     });
   });
 });

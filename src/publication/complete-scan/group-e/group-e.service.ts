@@ -10,17 +10,8 @@ export class GroupEService implements ScannerProps {
     protected logger: WinstonLoggerService
   ) {}
 
-  async authenticate({ page }: AuthenticateFnProps) {
-    await this.logger.debug('Starting authenticate');
-
-    await page.getByTestId('login-button').click();
-    await page.getByRole('textbox', { name: 'Email address' }).fill(process.env['STUFF_LOGIN_USERNAME']);
-    await page.getByRole('textbox', { name: 'Password' }).fill(process.env['STUFF_LOGIN_PASSWORD']);
-    await page.getByRole('button', { name: 'Log in' }).click();
-    await page.getByRole('button', { name: 'Toggle navigation menu' }).waitFor();
-
-    await page.reload();
-  }
+  // The Post, The Press & Waikato Times are scraped anonymously, so there is deliberately no login flow
+  async authenticate({}: AuthenticateFnProps) {}
 
   async getLinks({ page, url }: ScanFnProps, section: string): Promise<Array<ArticleLinkProps>> {
     await this.logger.debug('Starting getLinks');
@@ -73,7 +64,10 @@ export class GroupEService implements ScannerProps {
     await page.goto(url, { timeout: 60000 });
     await page.locator('section.page-content').waitFor();
 
-    // Article Text
+    // Article Text. Deliberately unfiltered: anonymously, a paywalled article still holds EVERY paragraph in the DOM
+    // (2-8k chars) and hides all but the first three (a ~300-650 char teaser) with display:none, and textContent
+    // reads straight through that. For now the scrape stores whatever text is in the DOM. See "Text hidden in the
+    // DOM" in CLAUDE.md before switching to :visible.
     const textContents: Array<string> = ([] as Array<string>).concat(
       await page.locator('div.text-block > p').allTextContents(),
       await page.locator('div.text-block > div.paywall > p').allTextContents(),
@@ -85,13 +79,5 @@ export class GroupEService implements ScannerProps {
     };
   }
 
-  async logout({ page }: AuthenticateFnProps) {
-    await this.logger.debug('Starting logout');
-
-    await page.reload();
-
-    await page.getByTestId('dropdown-button').click();
-    await page.getByRole('link', { name: 'Sign Out' }).click();
-    await page.getByRole('button', { name: 'Toggle navigation menu' }).waitFor();
-  }
+  async logout({}: AuthenticateFnProps) {}
 }
